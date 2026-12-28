@@ -1,0 +1,30 @@
+name: force-light
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Force light scheme and barkikuwait domain
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('index.html'); s=p.read_text(encoding='utf-8')
+          s=s.replace('<meta name="color-scheme" content="light">','<meta name="color-scheme" content="only light"><meta name="supported-color-schemes" content="light"><meta name="theme-color" content="#ffffff">',1)
+          css=':root{color-scheme:only light}html,body{background:#ffffff!important;color:#1c222b}@media (prefers-color-scheme:dark){html,body{background:#ffffff!important;color:#1c222b!important}}'
+          if 'color-scheme:only light' not in s:
+              s=s.replace('<style>','<style>\n'+css+'\n',1)
+          s=s.replace('decoratkuwait.com','barkikuwait.com')
+          p.write_text(s,encoding='utf-8')
+          for f in ['sitemap.xml','robots.txt']:
+              q=pathlib.Path(f)
+              if q.exists(): q.write_text(q.read_text(encoding='utf-8').replace('decoratkuwait.com','barkikuwait.com'),encoding='utf-8')
+          PY
+          rm .github/workflows/force-light.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Force light color scheme (white background) for barkikuwait.com'
+          git push
