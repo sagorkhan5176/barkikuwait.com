@@ -1,8 +1,5 @@
 name: SARD upload
 on:
-  push:
-    branches: [main]
-    paths: [barkikuwait-sard.zip]
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,9 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Extract SARD, insert section, commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -f barkikuwait-sard.zip
+          if [ ! -f barkikuwait-sard.zip ]; then gh release download sard-upload --pattern 'barkikuwait-sard.zip' --clobber; fi
+          ls -lh barkikuwait-sard.zip
           rm -rf /tmp/sard_extract && mkdir -p /tmp/sard_extract
           unzip -q -o barkikuwait-sard.zip -d /tmp/sard_extract
           echo "=== zip contents (top) ==="
@@ -26,7 +26,6 @@ jobs:
           import os, re, shutil, pathlib, sys
           root = pathlib.Path('/tmp/sard_extract')
           expected = {'sard-botanical':72,'sard-natural':57,'sard-textured':57,'sard-whispering':72,'sard-3d':72}
-          # locate section html
           secs = [p for p in root.rglob('sard-section.html') if '__MACOSX' not in p.parts]
           if not secs:
               secs = [p for p in root.rglob('*.html') if '__MACOSX' not in p.parts]
@@ -36,14 +35,11 @@ jobs:
           m = re.search(r'<body[^>]*>(.*)</body>', section, re.S|re.I)
           if m: section = m.group(1)
           section = section.strip()
-          # normalize image paths to assets/sard-...
           section = re.sub(r'(["\'\s,=(])(?:\.?/)*assets/(sard-)', r'\1assets/\2', section)
           section = re.sub(r'(["\'\s,=(])(sard-(?:botanical|natural|textured|whispering|3d)/)', r'\1assets/\2', section)
-          # WhatsApp 99915137 only
           section = re.sub(r'wa\.me/\d+', 'wa.me/96599915137', section)
           section = re.sub(r'(api\.whatsapp\.com/send\?phone=)\d+', r'\g<1>96599915137', section)
           section = re.sub(r'tel:\+?\d+', 'tel:+96599915137', section)
-          # copy folders
           total = 0
           for name, exp in expected.items():
               dirs = [p for p in root.rglob(name) if p.is_dir() and '__MACOSX' not in p.parts]
@@ -59,12 +55,10 @@ jobs:
               total += len(jpgs)
           print('TOTAL JPGs', total)
           if total != 330: sys.exit('total != 330')
-          # check referenced images exist (warn only)
           refs = sorted(set(re.findall(r'assets/sard-[^"\'\s)]+?\.(?:jpg|jpeg|png|webp)', section, re.I)))
           print('referenced images in section:', len(refs), refs[:5])
           missing = [r for r in refs if not pathlib.Path(r).exists()]
           print('missing referenced:', missing[:20])
-          # section id
           sid_m = re.search(r'<section[^>]*\bid=["\']([^"\']+)["\']', section, re.I) or re.search(r'\bid=["\']([^"\']+)["\']', section)
           if sid_m:
               sid = sid_m.group(1)
@@ -104,3 +98,4 @@ jobs:
           if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
           git commit -m "Add SARD 3D wallpaper section (330 images)"
           git push
+          gh release delete sard-upload --yes --cleanup-tag || true
