@@ -1,0 +1,106 @@
+name: SARD upload
+on:
+  push:
+    branches: [main]
+    paths: [barkikuwait-sard.zip]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  sard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract SARD, insert section, commit
+        run: |
+          set -euo pipefail
+          test -f barkikuwait-sard.zip
+          rm -rf /tmp/sard_extract && mkdir -p /tmp/sard_extract
+          unzip -q -o barkikuwait-sard.zip -d /tmp/sard_extract
+          echo "=== zip contents (top) ==="
+          find /tmp/sard_extract -maxdepth 4 | head -n 100
+          python3 - << 'PY'
+          import os, re, shutil, pathlib, sys
+          root = pathlib.Path('/tmp/sard_extract')
+          expected = {'sard-botanical':72,'sard-natural':57,'sard-textured':57,'sard-whispering':72,'sard-3d':72}
+          # locate section html
+          secs = [p for p in root.rglob('sard-section.html') if '__MACOSX' not in p.parts]
+          if not secs:
+              secs = [p for p in root.rglob('*.html') if '__MACOSX' not in p.parts]
+          print('section candidates:', secs)
+          if not secs: sys.exit('sard-section.html not found in zip')
+          section = secs[0].read_text(encoding='utf-8', errors='replace')
+          m = re.search(r'<body[^>]*>(.*)</body>', section, re.S|re.I)
+          if m: section = m.group(1)
+          section = section.strip()
+          # normalize image paths to assets/sard-...
+          section = re.sub(r'(["\'\s,=(])(?:\.?/)*assets/(sard-)', r'\1assets/\2', section)
+          section = re.sub(r'(["\'\s,=(])(sard-(?:botanical|natural|textured|whispering|3d)/)', r'\1assets/\2', section)
+          # WhatsApp 99915137 only
+          section = re.sub(r'wa\.me/\d+', 'wa.me/96599915137', section)
+          section = re.sub(r'(api\.whatsapp\.com/send\?phone=)\d+', r'\g<1>96599915137', section)
+          section = re.sub(r'tel:\+?\d+', 'tel:+96599915137', section)
+          # copy folders
+          total = 0
+          for name, exp in expected.items():
+              dirs = [p for p in root.rglob(name) if p.is_dir() and '__MACOSX' not in p.parts]
+              print(name, 'found at', dirs)
+              if not dirs: sys.exit(f'missing folder {name}')
+              src = dirs[0]
+              dst = pathlib.Path('assets')/name
+              if dst.exists(): shutil.rmtree(dst)
+              shutil.copytree(src, dst)
+              jpgs = [p for p in dst.rglob('*') if p.is_file() and p.suffix.lower() in ('.jpg','.jpeg')]
+              print(name, len(jpgs), 'expected', exp, 'sample', sorted(str(p) for p in jpgs)[:3])
+              if len(jpgs) != exp: sys.exit(f'count mismatch {name}: {len(jpgs)} != {exp}')
+              total += len(jpgs)
+          print('TOTAL JPGs', total)
+          if total != 330: sys.exit('total != 330')
+          # check referenced images exist (warn only)
+          refs = sorted(set(re.findall(r'assets/sard-[^"\'\s)]+?\.(?:jpg|jpeg|png|webp)', section, re.I)))
+          print('referenced images in section:', len(refs), refs[:5])
+          missing = [r for r in refs if not pathlib.Path(r).exists()]
+          print('missing referenced:', missing[:20])
+          # section id
+          sid_m = re.search(r'<section[^>]*\bid=["\']([^"\']+)["\']', section, re.I) or re.search(r'\bid=["\']([^"\']+)["\']', section)
+          if sid_m:
+              sid = sid_m.group(1)
+          else:
+              sid = 'sard'
+              section = re.sub(r'<section', '<section id="sard"', section, count=1, flags=re.I)
+          print('section id:', sid)
+          idx = pathlib.Path('index.html')
+          html = idx.read_text(encoding='utf-8')
+          if f'id="{sid}"' in html or f"id='{sid}'" in html:
+              print('section already present, skipping insert')
+          else:
+              km = re.search(r'<section[^>]*\bid=["\']kids["\']', html, re.I)
+              if not km: sys.exit('kids section not found')
+              html = html[:km.start()] + section + '\n\n' + html[km.start():]
+              print('inserted before kids')
+          label = 'ورق جدران طباعة 3D'
+          if label not in html:
+              nav_re = re.compile(r'(<a[^>]+href=["\']#kids["\'][^>]*>)', re.I)
+              if nav_re.search(html):
+                  html = nav_re.sub(f'<a href="#{sid}">{label}</a>' + r'\1', html, count=1)
+                  print('nav link added before kids link')
+              else:
+                  print('nav kids link not found, skipping nav')
+          idx.write_text(html, encoding='utf-8')
+          print('index bytes', len(html))
+          PY
+          rm -f barkikuwait-sard.zip sard-section.html
+          rm -f .github/workflows/sard-upload.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short | head -n 50
+          echo "staged files: $(git diff --cached --name-only | wc -l)"
+          echo "staged jpgs: $(git diff --cached --name-only | grep -ciE 'assets/sard-.*\.jpe?g$' || true)"
+          git diff --cached --stat | tail -n 20
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "Add SARD 3D wallpaper section (330 images)"
+          git push
