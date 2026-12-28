@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://decoratkuwait.com/sitemap.xml
